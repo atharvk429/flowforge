@@ -150,7 +150,7 @@ class WorkflowCreationIntegrationTest {
                 {"name":"%s","tasks":[{"taskKey":"A","type":"LOG"},{"taskKey":"B","type":"LOG"},{"taskKey":"C","type":"LOG"}],
                  "dependencies":[{"from":"A","to":"B"},{"from":"B","to":"C"},{"from":"C","to":"A"}]}
                 """.formatted(name);
-        assertBadRequest(request, "Workflow contains a cycle; topological ordering is impossible.");
+        assertBadRequest(request, "Workflow contains a cycle: A -> B -> C -> A.");
         assertThat(countWorkflowsByName(name)).isZero();
     }
 

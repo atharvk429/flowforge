@@ -8,6 +8,8 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -40,8 +42,12 @@ public class DagValidator {
 
         List<String> topologicalOrder = topologicalSort(adjacencyList, indegree);
         if (topologicalOrder.size() != adjacencyList.size()) {
+            List<String> cycle = findCycle(adjacencyList);
+            if (cycle.isEmpty()) {
+                throw new IllegalStateException("Cycle detected but cycle path could not be extracted.");
+            }
             return DagValidationResult.invalid(List.of(
-                    "Workflow contains a cycle; topological ordering is impossible."
+                    "Workflow contains a cycle: " + String.join(" -> ", cycle) + "."
             ));
         }
 
@@ -165,6 +171,56 @@ public class DagValidator {
         }
 
         return order;
+    }
+
+    private List<String> findCycle(Map<String, List<String>> adjacencyList) {
+        Map<String, VisitState> states = new LinkedHashMap<>();
+        for (String taskKey : adjacencyList.keySet()) {
+            states.put(taskKey, VisitState.UNVISITED);
+        }
+
+        List<String> activePath = new ArrayList<>();
+        Deque<DfsFrame> stack = new ArrayDeque<>();
+        for (String startTask : adjacencyList.keySet()) {
+            if (states.get(startTask) != VisitState.UNVISITED) {
+                continue;
+            }
+            states.put(startTask, VisitState.VISITING);
+            activePath.add(startTask);
+            stack.push(new DfsFrame(startTask, adjacencyList.get(startTask).iterator()));
+
+            while (!stack.isEmpty()) {
+                DfsFrame frame = stack.peek();
+                if (!frame.neighbors().hasNext()) {
+                    states.put(frame.taskKey(), VisitState.VISITED);
+                    stack.pop();
+                    activePath.removeLast();
+                    continue;
+                }
+
+                String neighbor = frame.neighbors().next();
+                VisitState neighborState = states.get(neighbor);
+                if (neighborState == VisitState.VISITING) {
+                    int cycleStart = activePath.indexOf(neighbor);
+                    List<String> cycle = new ArrayList<>(activePath.subList(cycleStart, activePath.size()));
+                    cycle.add(neighbor);
+                    return cycle;
+                }
+                if (neighborState == VisitState.UNVISITED) {
+                    states.put(neighbor, VisitState.VISITING);
+                    activePath.add(neighbor);
+                    stack.push(new DfsFrame(neighbor, adjacencyList.get(neighbor).iterator()));
+                }
+            }
+        }
+        return List.of();
+    }
+
+    private enum VisitState {
+        UNVISITED, VISITING, VISITED
+    }
+
+    private record DfsFrame(String taskKey, Iterator<String> neighbors) {
     }
 
     private record Edge(String from, String to) {

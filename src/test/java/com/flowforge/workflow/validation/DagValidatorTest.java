@@ -6,6 +6,7 @@ import com.flowforge.workflow.dto.WorkflowDefinitionRequest;
 import com.flowforge.workflow.model.DagValidationResult;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -106,7 +107,8 @@ class DagValidatorTest {
         ));
 
         assertThat(result.valid()).isFalse();
-        assertThat(result.errors()).containsExactly("Workflow contains a cycle; topological ordering is impossible.");
+        assertThat(result.topologicalOrder()).isEmpty();
+        assertThat(result.errors()).containsExactly("Workflow contains a cycle: A -> B -> C -> A.");
     }
 
     @Test
@@ -117,7 +119,52 @@ class DagValidatorTest {
         ));
 
         assertThat(result.valid()).isFalse();
-        assertThat(result.errors()).containsExactly("Workflow contains a cycle; topological ordering is impossible.");
+        assertThat(result.topologicalOrder()).isEmpty();
+        assertThat(result.errors()).containsExactly("Workflow contains a cycle: A -> B -> C -> A.");
+    }
+
+    @Test
+    void rejectsTwoNodeCycle() {
+        assertCycle(List.of(task("A"), task("B")), List.of(edge("A", "B"), edge("B", "A")), "A -> B -> A");
+    }
+
+    @Test
+    void rejectsCycleInDisconnectedComponent() {
+        assertCycle(List.of(task("A"), task("B"), task("C"), task("D")),
+                List.of(edge("A", "B"), edge("C", "D"), edge("D", "C")), "C -> D -> C");
+    }
+
+    @Test
+    void excludesUpstreamTaskFromCyclePath() {
+        assertCycle(List.of(task("X"), task("A"), task("B"), task("C")),
+                List.of(edge("X", "A"), edge("A", "B"), edge("B", "C"), edge("C", "A")), "A -> B -> C -> A");
+    }
+
+    @Test
+    void findsCycleAfterExploringAcyclicBranch() {
+        assertCycle(List.of(task("A"), task("B"), task("C")),
+                List.of(edge("A", "B"), edge("A", "C"), edge("C", "A")), "A -> C -> A");
+    }
+
+    @Test
+    void rejectsDeepCycleWithoutStackOverflow() {
+        List<TaskDefinitionRequest> tasks = new ArrayList<>();
+        List<DependencyRequest> dependencies = new ArrayList<>();
+        for (int i = 0; i < 10_000; i++) {
+            tasks.add(task("T" + i));
+            if (i > 0) {
+                dependencies.add(edge("T" + (i - 1), "T" + i));
+            }
+        }
+        dependencies.add(edge("T9999", "T9998"));
+        assertCycle(tasks, dependencies, "T9998 -> T9999 -> T9998");
+    }
+
+    private void assertCycle(List<TaskDefinitionRequest> tasks, List<DependencyRequest> dependencies, String path) {
+        DagValidationResult result = validator.validate(workflow(tasks, dependencies));
+        assertThat(result.valid()).isFalse();
+        assertThat(result.topologicalOrder()).isEmpty();
+        assertThat(result.errors()).containsExactly("Workflow contains a cycle: " + path + ".");
     }
 
     @Test
